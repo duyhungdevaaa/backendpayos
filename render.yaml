@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: trendify-backend
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: PORT
+        value: 3000
+      - key: PAYOS_CLIENT_ID
+        sync: false
+      - key: PAYOS_API_KEY
+        sync: false
+      - key: PAYOS_CHECKSUM_KEY
+        sync: false
+      - key: RETURN_URL
+        value: trendify://payment/success
+      - key: CANCEL_URL
+        value: trendify://payment/cancel

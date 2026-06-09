@@ -41,6 +41,10 @@ const createPaymentLink = async (req, res) => {
         qrCode: response.qrCode,
         paymentLinkId: response.paymentLinkId,
         orderCode: response.orderCode,
+        accountNumber: response.accountNumber,
+        accountName: response.accountName,
+        description: response.description,
+        bin: response.bin,
       },
     });
   } catch (error) {
@@ -62,6 +66,32 @@ const getPaymentStatus = async (req, res) => {
     }
 
     const paymentInfo = await payos.paymentRequests.get(Number(orderCode));
+
+    // Nếu đã thanh toán thành công (PAID), đồng bộ cập nhật Firestore
+    if (paymentInfo.status === 'PAID') {
+      try {
+        const { db } = require('../config/firebase.config');
+        const ordersRef = db.collection('orders');
+        const snapshot = await ordersRef.where('orderCode', '==', Number(orderCode)).get();
+        if (!snapshot.empty) {
+          const updatePromises = [];
+          snapshot.forEach(doc => {
+            if (doc.data().status !== 'Đang xử lý') {
+              updatePromises.push(doc.ref.update({
+                status: 'Đang xử lý',
+                paymentStatus: 'PAID'
+              }));
+            }
+          });
+          if (updatePromises.length > 0) {
+            await Promise.all(updatePromises);
+            console.log(`[getPaymentStatus] Sync: Updated ${updatePromises.length} orders in Firestore to PAID`);
+          }
+        }
+      } catch (dbError) {
+        console.error('[getPaymentStatus] Firestore sync error:', dbError.message);
+      }
+    }
 
     return res.status(200).json({
       success: true,
@@ -109,7 +139,7 @@ const cancelPaymentLink = async (req, res) => {
 };
 
 // POST /api/payment/webhook
-const handleWebhook = (req, res) => {
+const handleWebhook = async (req, res) => {
   try {
     const webhookData = payos.webhooks.verify(req.body);
 
@@ -119,8 +149,31 @@ const handleWebhook = (req, res) => {
       code: webhookData.code,
     });
 
-    // TODO: Cập nhật trạng thái đơn hàng trong database của bạn ở đây
-    // Ví dụ: await OrderService.updateStatus(webhookData.orderCode, 'PAID');
+    // Cập nhật trạng thái đơn hàng trong Firestore
+    const orderCode = Number(webhookData.orderCode);
+    if (webhookData.code === '00') {
+      try {
+        const { db } = require('../config/firebase.config');
+        const ordersRef = db.collection('orders');
+        const snapshot = await ordersRef.where('orderCode', '==', orderCode).get();
+
+        if (snapshot.empty) {
+          console.log(`[Webhook] No order found with orderCode ${orderCode}`);
+        } else {
+          const updatePromises = [];
+          snapshot.forEach(doc => {
+            updatePromises.push(doc.ref.update({
+              status: 'Đang xử lý',
+              paymentStatus: 'PAID'
+            }));
+          });
+          await Promise.all(updatePromises);
+          console.log(`[Webhook] Success: Updated ${updatePromises.length} orders to PAID/Đang xử lý`);
+        }
+      } catch (dbError) {
+        console.error('[Webhook] Firestore update error:', dbError.message);
+      }
+    }
 
     return res.status(200).json({ success: true });
   } catch (error) {
